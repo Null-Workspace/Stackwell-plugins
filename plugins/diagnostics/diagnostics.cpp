@@ -467,7 +467,7 @@ namespace
         for (const auto& process : processes)
         {
             const bool selected = process.pid == g_selected_pid;
-            out << (selected ? "> " : "  ")
+            out << "@PROC@" << (selected ? "> " : "  ")
                 << wide_to_utf8(process.name) << "\t"
                 << process.pid << "\t"
                 << std::fixed << std::setprecision(1) << process.cpu_percent << "\t"
