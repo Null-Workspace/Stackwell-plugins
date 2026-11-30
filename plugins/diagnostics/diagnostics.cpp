@@ -268,7 +268,7 @@ namespace
         for (wchar_t letter = L'A'; letter <= L'Z' && shown_drives < 3; ++letter)
         {
             if (!(drive_mask & (1u << (letter - L'A')))) continue;
-            wchar_t root[] = {letter, L':', L'\\', L'\\0'};
+            wchar_t root[] = {letter, L':', L'\\', L'\0'};
             if (GetDriveTypeW(root) != DRIVE_FIXED) continue;
 
             ULARGE_INTEGER available{}, total{}, free{};
