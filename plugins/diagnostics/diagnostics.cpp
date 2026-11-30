@@ -249,7 +249,6 @@ namespace
             std::none_of(processes.begin(), processes.end(),
                 [](const ProcessInfo& item) { return item.pid == g_selected_pid; }))
         {
-        {
             g_selected_pid = 0;
             g_selected_name.clear();
         }
