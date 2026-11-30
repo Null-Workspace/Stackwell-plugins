@@ -1,4 +1,5 @@
 #define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include <Windows.h>
 #include <TlHelp32.h>
 #include <Psapi.h>
@@ -18,6 +19,11 @@ namespace
 {
     const StackwellHostApi* g_host = nullptr;
     std::string g_snapshot;
+
+    void log(const std::string& value)
+    {
+        if (g_host && g_host->log_info) g_host->log_info(value.c_str());
+    }
 
     struct ProcessSample
     {
