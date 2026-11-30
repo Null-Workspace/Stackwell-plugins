@@ -45,9 +45,22 @@ namespace
         std::ostringstream out;
         out << "OPERATING SYSTEM\n";
         if (version_ok)
-            out << "Windows " << version.dwMajorVersion << "."
-                << version.dwMinorVersion << " (build " << version.dwBuildNumber << ")\n";
-        else out << "Version information unavailable\n";
+        {
+            // Windows 11 retains the 10.0 NT version. Its build number
+            // (22000 and newer) distinguishes it from Windows 10.
+            const char* product_name = "Windows";
+            if (version.dwMajorVersion == 10 && version.dwMinorVersion == 0)
+                product_name = version.dwBuildNumber >= 22000 ? "Windows 11" : "Windows 10";
+            else if (version.dwMajorVersion == 6 && version.dwMinorVersion == 3)
+                product_name = "Windows 8.1";
+            else if (version.dwMajorVersion == 6 && version.dwMinorVersion == 2)
+                product_name = "Windows 8";
+            else if (version.dwMajorVersion == 6 && version.dwMinorVersion == 1)
+                product_name = "Windows 7";
+
+            out << product_name << " (build " << version.dwBuildNumber << ")\\n";
+        }
+        else out << "Version information unavailable\\n";
 
         out << "\nPROCESSOR\n";
         out << "Architecture: ";
