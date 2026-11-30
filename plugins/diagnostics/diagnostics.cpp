@@ -385,14 +385,23 @@ namespace
 
         if (properties)
         {
-            ShellExecuteW(nullptr, L"properties", path.c_str(),
-                nullptr, nullptr, SW_SHOWNORMAL);
+            if (!SHObjectProperties(nullptr, SHOP_FILEPATH, path.c_str(), nullptr))
+            {
+                MessageBoxW(nullptr, L"Windows could not open the executable properties.",
+                    L"Stackwell Diagnostics", MB_ICONWARNING | MB_OK);
+            }
         }
         else
         {
             const std::wstring arguments = L"/select,\"" + path + L"\"";
-            ShellExecuteW(nullptr, L"open", L"explorer.exe",
-                arguments.c_str(), nullptr, SW_SHOWNORMAL);
+            const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(
+                nullptr, L"open", L"explorer.exe",
+                arguments.c_str(), nullptr, SW_SHOWNORMAL));
+            if (result <= 32)
+            {
+                MessageBoxW(nullptr, L"Windows could not open the executable location.",
+                    L"Stackwell Diagnostics", MB_ICONWARNING | MB_OK);
+            }
         }
     }
 
