@@ -45,6 +45,7 @@ namespace
     bool g_has_cpu_sample = false;
     double g_cpu_percent = 0.0;
     DWORD g_selected_pid = 0;
+    std::wstring g_selected_name;
 
     enum class ProcessSort { Name, Cpu, Memory, Pid };
     ProcessSort g_process_sort = ProcessSort::Memory;
@@ -217,6 +218,9 @@ namespace
                     CloseHandle(process);
                 }
 
+                if (item.pid == g_selected_pid)
+                    g_selected_name = item.name;
+
                 processes.push_back(std::move(item));
             } while (Process32NextW(snapshot, &entry));
         }
@@ -245,7 +249,9 @@ namespace
             std::none_of(processes.begin(), processes.end(),
                 [](const ProcessInfo& item) { return item.pid == g_selected_pid; }))
         {
+        {
             g_selected_pid = 0;
+            g_selected_name.clear();
         }
 
         return processes;
@@ -258,7 +264,8 @@ namespace
 
         static const wchar_t* protected_names[] = {
             L"csrss.exe", L"wininit.exe", L"services.exe",
-            L"lsass.exe", L"smss.exe", L"winlogon.exe"
+            L"lsass.exe", L"smss.exe", L"winlogon.exe",
+            L"system", L"registry", L"secure system"
         };
 
         for (const auto* protected_name : protected_names)
@@ -317,7 +324,7 @@ namespace
             return;
         }
 
-        std::wstring name = L"Process";
+        std::wstring name = g_selected_name.empty() ? L"Process" : g_selected_name;
         std::wstring path;
         if (get_process_path(pid, path))
         {
@@ -356,6 +363,7 @@ namespace
             {
                 log_info("End task requested for PID " + std::to_string(pid));
                 g_selected_pid = 0;
+                g_selected_name.clear();
             }
             else
             {
@@ -487,7 +495,10 @@ namespace
             const char* last = action.data() + action.size();
             const auto parsed = std::from_chars(first, last, pid);
             if (parsed.ec == std::errc{} && parsed.ptr == last)
+            {
                 g_selected_pid = pid;
+                g_selected_name.clear();
+            }
             return;
         }
 
@@ -552,6 +563,7 @@ namespace
         g_process_samples.clear();
         g_has_cpu_sample = false;
         g_selected_pid = 0;
+        g_selected_name.clear();
     }
 
     const StackwellPluginDescriptor DESCRIPTOR{
