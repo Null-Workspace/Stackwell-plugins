@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
   "catalog_version": "1.0.0",
-  "updated_at": "2026-11-27",
+  "updated_at": "2026-11-30",
   "plugins": [
     {
       "id": "diagnostics",
       "name": "Diagnostics",
-      "version": "0.1.0",
-      "description": "Reports basic platform, architecture, compiler, pointer width and logical processor information to the Stackwell log.",
+      "version": "0.5.0",
+      "description": "Live system overview, sortable process list, process selection, guarded end-task action, executable folder and file properties.",
       "author": "NULL.WORKSPACE",
       "category": "system",
-      "api_version": 1,
+      "api_version": 3,
       "min_host_version": "0.1.0",
       "repository": "https://github.com/Null-Workspace/Stackwell-plugins",
       "release_asset": "stackwell-diagnostics.dll",
