@@ -82,18 +82,6 @@ namespace
         return result;
     }
 
-    std::wstring utf8_to_wide(const std::string& value)
-    {
-        if (value.empty()) return {};
-        const int length = MultiByteToWideChar(CP_UTF8, 0, value.data(),
-            static_cast<int>(value.size()), nullptr, 0);
-        if (length <= 0) return {};
-        std::wstring result(static_cast<std::size_t>(length), L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, value.data(),
-            static_cast<int>(value.size()), result.data(), length);
-        return result;
-    }
-
     std::string bytes_to_text(ULONGLONG bytes)
     {
         std::ostringstream out;
