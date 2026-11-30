@@ -1,10 +1,10 @@
 # Plugin development
 
-## Plugin API v2
+## Plugin API v3
 
 The public C ABI is defined in `sdk/include/stackwell/plugin_api.h`.
 
-API v2 preserves the API v1 descriptor lifecycle and host logging callbacks, and adds page registration through `StackwellHostApi::register_page`.
+API v3 preserves the API v1 descriptor lifecycle and host logging callbacks, adds page registration through `StackwellHostApi::register_page` and optional plugin-defined page actions.
 
 ### Register a page
 
@@ -20,7 +20,8 @@ static const StackwellPluginPage page{
     sizeof(StackwellPluginPage),
     "overview",
     "My Plugin",
-    page_content
+    page_content,
+    nullptr, 0, nullptr // optional API v3 actions and callback
 };
 
 // During initialize:
@@ -30,13 +31,13 @@ if (host->register_page(host->host_context, &page) != 0)
 
 The page ID may contain ASCII letters, digits, dot, underscore and hyphen. The title and ID are copied by the host during registration. The content callback returns a UTF-8, newline-separated text snapshot. The returned pointer must remain valid while the host reads it; a plugin-owned static or persistent string is recommended.
 
-Pages are registered during plugin initialization. The host displays registered pages inside the Plugins view, below the plugin inventory. The host owns the UI; plugins do not receive Direct2D objects or native window handles.
+Pages are registered during plugin initialization. The host opens each registered page in its own application tab. API v3 pages may provide an array of action IDs and labels plus an action callback; the host renders those actions and forwards the selected ID to the plugin. The host owns the UI; plugins do not receive Direct2D objects or native window handles.
 
 ### Compatibility
 
 - API v1 plugins continue to load with lifecycle and logging only.
-- API v2 plugins must set descriptor `api_version` to `STACKWELL_PLUGIN_API_VERSION`.
-- Check `host->struct_size` before reading API v2 fields.
+- API v3 plugins must set descriptor `api_version` to `STACKWELL_PLUGIN_API_VERSION`.
+- Check `host->struct_size` before reading API v3 fields.
 - Never pass STL objects or C++ exceptions across the ABI.
 - Do not retain host pointers after shutdown.
 

@@ -4,14 +4,15 @@ Official public SDK, examples and community plugin catalog for Stackwell.
 
 ## Current Plugin API
 
-The SDK header in `sdk/include/stackwell/plugin_api.h` defines Plugin API v2.
+The SDK header in `sdk/include/stackwell/plugin_api.h` defines Plugin API v3.
 
-API v2 retains the v1 lifecycle and logging callbacks and adds declarative desktop pages:
+API v3 retains the v1 lifecycle and logging callbacks and the v2 page registration API, then adds page actions:
 - `register_page(host_context, page)` registers a page during plugin initialization.
-- Each page has a stable ID, a title and a content callback.
-- The host owns navigation and rendering; plugins return UTF-8 text content.
+- Each page has a stable ID, title, UTF-8 content callback and optional action buttons.
+- The host owns navigation and rendering; every registered page opens in its own application tab.
+- Page actions are declared by the plugin and dispatched through its action callback.
 - Page callbacks must return a pointer to plugin-owned text that remains valid until the next callback or plugin shutdown.
-- API v1 plugins remain loadable for lifecycle/logging compatibility, but cannot register pages.
+- API v1 and v2 plugins remain loadable; v1 has lifecycle/logging only, while v2 supports pages without actions.
 
 ## Diagnostics
 
@@ -19,10 +20,10 @@ The Windows Diagnostics plugin registers a **System Diagnostics** page with a li
 - Windows version and build, system uptime;
 - total CPU load, processor architecture and logical processor count;
 - physical RAM usage, available memory and total capacity;
-- running process count and the six processes using the most working-set memory, with PID, memory and sampled CPU usage;
+- the full process list, including executable name, PID, sampled CPU usage and working-set memory;
 - capacity and free space for up to three fixed drives.
 
-The host refreshes plugin pages once per second. Process access can be restricted by Windows, so some per-process memory or CPU values may be unavailable or temporarily show zero. This is a lightweight overview, not a full Task Manager replacement: it does not terminate processes or display CPU temperature, clock speeds, GPU sensors, startup apps or detailed per-process graphs.
+The host refreshes plugin pages once per second. Diagnostics provides Name, CPU, Memory and PID sorting. Process access can be restricted by Windows, so some per-process memory or CPU values may be unavailable or temporarily show zero. This is a lightweight overview, not a full Task Manager replacement: it does not terminate processes or display CPU temperature, clock speeds, GPU sensors, startup apps or detailed per-process graphs.
 
 ## Build
 
