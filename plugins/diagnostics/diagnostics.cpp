@@ -3,10 +3,12 @@
 #include <Windows.h>
 #include <TlHelp32.h>
 #include <Psapi.h>
+#include <Shellapi.h>
 #include <winternl.h>
 #include <stackwell/plugin_api.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cstring>
 #include <iomanip>
 #include <sstream>
@@ -15,16 +17,12 @@
 #include <vector>
 
 #pragma comment(lib, "Psapi.lib")
+#pragma comment(lib, "Shell32.lib")
 
 namespace
 {
     const StackwellHostApi* g_host = nullptr;
     std::string g_snapshot;
-
-    void log(const std::string& value)
-    {
-        if (g_host && g_host->log_info) g_host->log_info(value.c_str());
-    }
 
     struct ProcessSample
     {
@@ -46,8 +44,22 @@ namespace
     ULONGLONG g_last_user = 0;
     bool g_has_cpu_sample = false;
     double g_cpu_percent = 0.0;
+    DWORD g_selected_pid = 0;
+
     enum class ProcessSort { Name, Cpu, Memory, Pid };
     ProcessSort g_process_sort = ProcessSort::Memory;
+
+    void log_info(const std::string& value)
+    {
+        if (g_host && g_host->log_info)
+            g_host->log_info(value.c_str());
+    }
+
+    void log_error(const std::string& value)
+    {
+        if (g_host && g_host->log_error)
+            g_host->log_error(value.c_str());
+    }
 
     ULONGLONG filetime_value(const FILETIME& value)
     {
@@ -66,6 +78,18 @@ namespace
         std::string result(static_cast<std::size_t>(length), '\0');
         WideCharToMultiByte(CP_UTF8, 0, value.data(),
             static_cast<int>(value.size()), result.data(), length, nullptr, nullptr);
+        return result;
+    }
+
+    std::wstring utf8_to_wide(const std::string& value)
+    {
+        if (value.empty()) return {};
+        const int length = MultiByteToWideChar(CP_UTF8, 0, value.data(),
+            static_cast<int>(value.size()), nullptr, 0);
+        if (length <= 0) return {};
+        std::wstring result(static_cast<std::size_t>(length), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, value.data(),
+            static_cast<int>(value.size()), result.data(), length);
         return result;
     }
 
@@ -98,7 +122,10 @@ namespace
         const ULONGLONG kernel_now = filetime_value(kernel);
         const ULONGLONG user_now = filetime_value(user);
 
-        if (g_has_cpu_sample)
+        if (g_has_cpu_sample &&
+            idle_now >= g_last_idle &&
+            kernel_now >= g_last_kernel &&
+            user_now >= g_last_user)
         {
             const ULONGLONG idle_delta = idle_now - g_last_idle;
             const ULONGLONG total_delta =
@@ -122,7 +149,8 @@ namespace
         std::vector<ProcessInfo> processes;
         std::unordered_map<DWORD, ProcessSample> current_samples;
         const ULONGLONG now = GetTickCount64();
-        const DWORD processor_count = std::max<DWORD>(1, GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
+        const DWORD processor_count =
+            std::max<DWORD>(1, GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
 
         HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if (snapshot == INVALID_HANDLE_VALUE) return processes;
@@ -138,8 +166,12 @@ namespace
                 item.pid = entry.th32ProcessID;
                 item.name = entry.szExeFile;
 
-                HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
-                    FALSE, item.pid);
+                HANDLE process = OpenProcess(
+                    PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
+                    FALSE,
+                    item.pid
+                );
+
                 if (process)
                 {
                     FILETIME created{}, exited{}, kernel{}, user{};
@@ -154,24 +186,34 @@ namespace
                             now > previous->second.sampled_at_ms &&
                             cpu_time >= previous->second.cpu_time_100ns)
                         {
-                            const ULONGLONG elapsed_ms = now - previous->second.sampled_at_ms;
-                            const ULONGLONG cpu_delta = cpu_time - previous->second.cpu_time_100ns;
+                            const ULONGLONG elapsed_ms =
+                                now - previous->second.sampled_at_ms;
+                            const ULONGLONG cpu_delta =
+                                cpu_time - previous->second.cpu_time_100ns;
                             const double denominator =
-                                static_cast<double>(elapsed_ms) * 10000.0 * processor_count;
+                                static_cast<double>(elapsed_ms) * 10000.0 *
+                                processor_count;
                             if (denominator > 0.0)
-                                item.cpu_percent = std::min(100.0,
-                                    100.0 * static_cast<double>(cpu_delta) / denominator);
+                            {
+                                item.cpu_percent = std::min(
+                                    100.0,
+                                    100.0 * static_cast<double>(cpu_delta) /
+                                        denominator
+                                );
+                            }
                         }
                     }
 
                     PROCESS_MEMORY_COUNTERS_EX counters{};
                     counters.cb = sizeof(counters);
-                    if (GetProcessMemoryInfo(process,
+                    if (GetProcessMemoryInfo(
+                        process,
                         reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
                         sizeof(counters)))
                     {
                         item.working_set = counters.WorkingSetSize;
                     }
+
                     CloseHandle(process);
                 }
 
@@ -198,7 +240,165 @@ namespace
                         return left.working_set > right.working_set;
                 }
             });
+
+        if (g_selected_pid != 0 &&
+            std::none_of(processes.begin(), processes.end(),
+                [](const ProcessInfo& item) { return item.pid == g_selected_pid; }))
+        {
+            g_selected_pid = 0;
+        }
+
         return processes;
+    }
+
+    bool is_protected_process(DWORD pid, const std::wstring& name, HANDLE process)
+    {
+        if (pid == 0 || pid == 4 || pid == GetCurrentProcessId())
+            return true;
+
+        static const wchar_t* protected_names[] = {
+            L"csrss.exe", L"wininit.exe", L"services.exe",
+            L"lsass.exe", L"smss.exe", L"winlogon.exe"
+        };
+
+        for (const auto* protected_name : protected_names)
+        {
+            if (_wcsicmp(name.c_str(), protected_name) == 0)
+                return true;
+        }
+
+        using IsProcessCriticalFn = BOOL (WINAPI*)(HANDLE, PBOOL);
+        const auto kernel = GetModuleHandleW(L"kernel32.dll");
+        const auto is_critical = reinterpret_cast<IsProcessCriticalFn>(
+            kernel ? GetProcAddress(kernel, "IsProcessCritical") : nullptr);
+
+        BOOL critical = FALSE;
+        return is_critical && is_critical(process, &critical) && critical;
+    }
+
+    bool get_process_path(DWORD pid, std::wstring& path)
+    {
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!process) return false;
+
+        std::vector<wchar_t> buffer(32768);
+        DWORD length = static_cast<DWORD>(buffer.size());
+        const BOOL ok = QueryFullProcessImageNameW(
+            process, 0, buffer.data(), &length);
+        CloseHandle(process);
+
+        if (!ok) return false;
+        path.assign(buffer.data(), length);
+        return true;
+    }
+
+    void end_selected_process()
+    {
+        if (g_selected_pid == 0)
+        {
+            MessageBoxW(nullptr, L"Select a process first.",
+                L"Stackwell Diagnostics", MB_ICONINFORMATION | MB_OK);
+            return;
+        }
+
+        const DWORD pid = g_selected_pid;
+        HANDLE process = OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE,
+            FALSE,
+            pid
+        );
+
+        if (!process)
+        {
+            log_error("Unable to open selected process for termination. Windows denied access or it exited.");
+            MessageBoxW(nullptr,
+                L"Windows could not open this process. It may have exited or access may be restricted.",
+                L"Stackwell Diagnostics", MB_ICONWARNING | MB_OK);
+            return;
+        }
+
+        std::wstring name = L"Process";
+        std::wstring path;
+        if (get_process_path(pid, path))
+        {
+            const auto separator = path.find_last_of(L"\\/");
+            name = separator == std::wstring::npos ? path : path.substr(separator + 1);
+        }
+
+        if (is_protected_process(pid, name, process))
+        {
+            CloseHandle(process);
+            MessageBoxW(nullptr,
+                L"Stackwell blocked this operation because the selected process is protected or critical.",
+                L"Stackwell Diagnostics", MB_ICONWARNING | MB_OK);
+            return;
+        }
+
+        const std::wstring prompt =
+            L"End the selected process?\n\n" + name +
+            L"\nPID: " + std::to_wstring(pid) +
+            L"\n\nUnsaved work in this process may be lost.";
+
+        const int answer = MessageBoxW(
+            nullptr, prompt.c_str(), L"End task",
+            MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2
+        );
+
+        if (answer != IDYES)
+        {
+            CloseHandle(process);
+            return;
+        }
+
+        if (WaitForSingleObject(process, 0) == WAIT_TIMEOUT)
+        {
+            if (TerminateProcess(process, 1))
+            {
+                log_info("End task requested for PID " + std::to_string(pid));
+                g_selected_pid = 0;
+            }
+            else
+            {
+                log_error("Windows refused to terminate PID " + std::to_string(pid) +
+                    " (error " + std::to_string(GetLastError()) + ")");
+                MessageBoxW(nullptr,
+                    L"Windows could not end this process. Access may be restricted.",
+                    L"Stackwell Diagnostics", MB_ICONERROR | MB_OK);
+            }
+        }
+
+        CloseHandle(process);
+    }
+
+    void open_selected_location(bool properties)
+    {
+        if (g_selected_pid == 0)
+        {
+            MessageBoxW(nullptr, L"Select a process first.",
+                L"Stackwell Diagnostics", MB_ICONINFORMATION | MB_OK);
+            return;
+        }
+
+        std::wstring path;
+        if (!get_process_path(g_selected_pid, path))
+        {
+            MessageBoxW(nullptr,
+                L"The executable path is unavailable. Windows may restrict access to this process.",
+                L"Stackwell Diagnostics", MB_ICONWARNING | MB_OK);
+            return;
+        }
+
+        if (properties)
+        {
+            ShellExecuteW(nullptr, L"properties", path.c_str(),
+                nullptr, nullptr, SW_SHOWNORMAL);
+        }
+        else
+        {
+            const std::wstring arguments = L"/select,\"" + path + L"\"";
+            ShellExecuteW(nullptr, L"open", L"explorer.exe",
+                arguments.c_str(), nullptr, SW_SHOWNORMAL);
+        }
     }
 
     const char* STACKWELL_PLUGIN_CALL get_diagnostics_content()
@@ -211,9 +411,10 @@ namespace
         const bool memory_ok = GlobalMemoryStatusEx(&memory) != FALSE;
 
         using RtlGetVersionFn = LONG (WINAPI*)(PRTL_OSVERSIONINFOW);
-        auto ntdll = GetModuleHandleW(L"ntdll.dll");
-        auto rtl_get_version = reinterpret_cast<RtlGetVersionFn>(
+        const auto ntdll = GetModuleHandleW(L"ntdll.dll");
+        const auto rtl_get_version = reinterpret_cast<RtlGetVersionFn>(
             ntdll ? GetProcAddress(ntdll, "RtlGetVersion") : nullptr);
+
         RTL_OSVERSIONINFOW version{};
         version.dwOSVersionInfoSize = sizeof(version);
         const bool version_ok = rtl_get_version && rtl_get_version(&version) == 0;
@@ -222,7 +423,7 @@ namespace
         const auto processes = collect_processes();
 
         std::ostringstream out;
-        out << "SYSTEM  ";
+        out << "SYSTEM\t";
         if (version_ok)
         {
             const char* product_name = "Windows";
@@ -237,72 +438,38 @@ namespace
             out << product_name << " | build " << version.dwBuildNumber;
         }
         else out << "Version unavailable";
-        out << " | uptime " << uptime_to_text(GetTickCount64()) << "\n";
+        out << "\tUptime\t" << uptime_to_text(GetTickCount64()) << "\n";
 
-        out << "CPU  " << std::fixed << std::setprecision(1) << g_cpu_percent
-            << "% | " << system.dwNumberOfProcessors << " logical processors | ";
-        switch (system.wProcessorArchitecture)
-        {
-            case PROCESSOR_ARCHITECTURE_AMD64: out << "x64"; break;
-            case PROCESSOR_ARCHITECTURE_ARM64: out << "ARM64"; break;
-            case PROCESSOR_ARCHITECTURE_INTEL: out << "x86"; break;
-            default: out << "Unknown architecture"; break;
-        }
-        out << "\n";
+        out << "CPU\t" << std::fixed << std::setprecision(1) << g_cpu_percent
+            << "%\tLogical processors\t" << system.dwNumberOfProcessors << "\n";
 
-        out << "RAM  ";
+        out << "RAM\t";
         if (memory_ok)
         {
             out << bytes_to_text(memory.ullTotalPhys - memory.ullAvailPhys)
                 << " / " << bytes_to_text(memory.ullTotalPhys)
-                << " (" << memory.dwMemoryLoad << "% used)"
-                << " | " << bytes_to_text(memory.ullAvailPhys) << " available";
+                << "\tUsage\t" << memory.dwMemoryLoad << "%";
         }
-        else out << "Unavailable";
-        out << "\n";
+        else out << "Unavailable\tUsage\tUnavailable";
+        out << "\n\n";
 
-        const char* sort_name = "Memory";
-        switch (g_process_sort)
-        {
-            case ProcessSort::Name: sort_name = "Name"; break;
-            case ProcessSort::Cpu: sort_name = "CPU"; break;
-            case ProcessSort::Pid: sort_name = "PID"; break;
-            case ProcessSort::Memory: break;
-        }
-        out << "PROCESSES  " << processes.size() << " running | sorted by " << sort_name << "\n";
+        out << "PROCESSES\t" << processes.size()
+            << "\tSelected PID\t" << (g_selected_pid ? std::to_string(g_selected_pid) : "None") << "\n";
         out << "PROCESS NAME\tPID\tCPU %\tRAM MB\n";
 
-        for (std::size_t i = 0; i < processes.size(); ++i)
+        for (const auto& process : processes)
         {
-            const auto& process = processes[i];
-            out << wide_to_utf8(process.name) << "\t"
+            const bool selected = process.pid == g_selected_pid;
+            out << (selected ? "> " : "  ")
+                << wide_to_utf8(process.name) << "\t"
                 << process.pid << "\t"
                 << std::fixed << std::setprecision(1) << process.cpu_percent << "\t"
                 << (static_cast<double>(process.working_set) / (1024.0 * 1024.0))
                 << "\n";
         }
 
-        out << "STORAGE  fixed drives\n";
-        const DWORD drive_mask = GetLogicalDrives();
-        unsigned shown_drives = 0;
-        for (wchar_t letter = L'A'; letter <= L'Z' && shown_drives < 3; ++letter)
-        {
-            if (!(drive_mask & (1u << (letter - L'A')))) continue;
-            wchar_t root[] = {letter, L':', L'\\', L'\0'};
-            if (GetDriveTypeW(root) != DRIVE_FIXED) continue;
-
-            ULARGE_INTEGER available{}, total{}, free{};
-            if (GetDiskFreeSpaceExW(root, &available, &total, &free))
-            {
-                out << static_cast<char>(letter) << ": "
-                    << bytes_to_text(total.QuadPart) << " total, "
-                    << bytes_to_text(available.QuadPart) << " free\n";
-                ++shown_drives;
-            }
-        }
-        if (shown_drives == 0) out << "No fixed drive information available\n";
-
-        out << "Note: CPU values update every second; process access may be restricted.";
+        out << "\nSelect a process row, then choose an action above.\n";
+        out << "CPU and memory values are sampled once per second. Some system processes restrict access.";
         g_snapshot = out.str();
         return g_snapshot.c_str();
     }
@@ -310,53 +477,92 @@ namespace
     void STACKWELL_PLUGIN_CALL on_page_action(const char* action_id)
     {
         if (!action_id) return;
-        if (strcmp(action_id, "sort-name") == 0) g_process_sort = ProcessSort::Name;
-        else if (strcmp(action_id, "sort-cpu") == 0) g_process_sort = ProcessSort::Cpu;
-        else if (strcmp(action_id, "sort-memory") == 0) g_process_sort = ProcessSort::Memory;
-        else if (strcmp(action_id, "sort-pid") == 0) g_process_sort = ProcessSort::Pid;
+
+        const std::string action(action_id);
+        constexpr const char* selection_prefix = "select-process:";
+        if (action.rfind(selection_prefix, 0) == 0)
+        {
+            DWORD pid = 0;
+            const char* first = action.data() + std::strlen(selection_prefix);
+            const char* last = action.data() + action.size();
+            const auto parsed = std::from_chars(first, last, pid);
+            if (parsed.ec == std::errc{} && parsed.ptr == last)
+                g_selected_pid = pid;
+            return;
+        }
+
+        if (action == "refresh")
+        {
+            g_has_cpu_sample = false;
+            g_process_samples.clear();
+        }
+        else if (action == "end-task") end_selected_process();
+        else if (action == "open-location") open_selected_location(false);
+        else if (action == "properties") open_selected_location(true);
+        else if (action == "sort-name") g_process_sort = ProcessSort::Name;
+        else if (action == "sort-cpu") g_process_sort = ProcessSort::Cpu;
+        else if (action == "sort-memory") g_process_sort = ProcessSort::Memory;
+        else if (action == "sort-pid") g_process_sort = ProcessSort::Pid;
     }
 
     int STACKWELL_PLUGIN_CALL initialize(const StackwellHostApi* host)
     {
         if (!host || host->api_version < 3 ||
             host->struct_size < sizeof(StackwellHostApi) ||
-            !host->register_page) return 1;
+            !host->register_page)
+            return 1;
+
         g_host = host;
         static const StackwellPluginPageAction actions[] = {
+            {"refresh", "Refresh"},
+            {"end-task", "End task"},
+            {"open-location", "Open folder"},
+            {"properties", "Properties"},
             {"sort-name", "Name"},
             {"sort-cpu", "CPU"},
             {"sort-memory", "Memory"},
             {"sort-pid", "PID"}
         };
+
         static const StackwellPluginPage page{
-            sizeof(StackwellPluginPage), "system-overview",
-            "System Diagnostics", get_diagnostics_content,
-            actions, static_cast<uint32_t>(sizeof(actions) / sizeof(actions[0])),
+            sizeof(StackwellPluginPage),
+            "system-overview",
+            "System Diagnostics",
+            get_diagnostics_content,
+            actions,
+            static_cast<uint32_t>(sizeof(actions) / sizeof(actions[0])),
             on_page_action
         };
+
         if (host->register_page(host->host_context, &page) != 0)
         {
             g_host = nullptr;
             return 2;
         }
-        log("Diagnostics page registered.");
+
+        log_info("Diagnostics page registered with process management actions.");
         return 0;
     }
 
     void STACKWELL_PLUGIN_CALL shutdown()
     {
-        log("Diagnostics plugin stopped.");
+        log_info("Diagnostics plugin stopped.");
         g_host = nullptr;
         g_snapshot.clear();
         g_process_samples.clear();
         g_has_cpu_sample = false;
+        g_selected_pid = 0;
     }
 
     const StackwellPluginDescriptor DESCRIPTOR{
-        sizeof(StackwellPluginDescriptor), STACKWELL_PLUGIN_API_VERSION,
-        "Diagnostics", "0.4.0", initialize, shutdown,
+        sizeof(StackwellPluginDescriptor),
+        STACKWELL_PLUGIN_API_VERSION,
+        "Diagnostics",
+        "0.5.0",
+        initialize,
+        shutdown,
         "NULL.WORKSPACE",
-        "Displays live system load and a sortable full process list.",
+        "Live system overview, sortable process list and guarded process actions.",
         "0.1.0"
     };
 }

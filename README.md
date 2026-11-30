@@ -23,7 +23,7 @@ The Windows Diagnostics plugin registers a **System Diagnostics** page with a li
 - the full process list, including executable name, PID, sampled CPU usage and working-set memory;
 - capacity and free space for up to three fixed drives.
 
-The host refreshes plugin pages once per second. Diagnostics provides Name, CPU, Memory and PID sorting. Process access can be restricted by Windows, so some per-process memory or CPU values may be unavailable or temporarily show zero. This is a lightweight overview, not a full Task Manager replacement: it does not terminate processes or display CPU temperature, clock speeds, GPU sensors, startup apps or detailed per-process graphs.
+The host refreshes plugin pages once per second. Diagnostics provides Name, CPU, Memory and PID sorting. Select a process row to enable **End task**, **Open folder** and **Properties** actions. End task asks for confirmation and blocks known critical/system processes and the host process. Windows may still deny access to protected processes. Per-process CPU and memory values can be unavailable or temporarily show zero. This release focuses on process management and the live system overview; startup-app management, services, GPU sensors and detailed per-resource graphs are not included yet.
 
 ## Build
 

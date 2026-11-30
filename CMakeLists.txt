@@ -41,6 +41,10 @@ stackwell_add_plugin(
     stackwell-diagnostics
 )
 
+if(WIN32)
+    target_link_libraries(stackwell_diagnostics PRIVATE Psapi Shell32)
+endif()
+
 stackwell_add_plugin(
     stackwell_minimal_example
     examples/minimal/minimal.cpp
