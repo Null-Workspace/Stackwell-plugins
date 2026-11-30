@@ -15,13 +15,14 @@ API v2 retains the v1 lifecycle and logging callbacks and adds declarative deskt
 
 ## Diagnostics
 
-The Windows Diagnostics plugin registers a **System Diagnostics** page. It reports:
-- Windows version and build;
-- native processor architecture, logical processor count and page size;
-- physical and virtual memory totals/availability and current memory load;
-- mounted drive total and free capacity.
+The Windows Diagnostics plugin registers a **System Diagnostics** page with a lightweight Task Manager-style overview. It reports:
+- Windows version and build, system uptime;
+- total CPU load, processor architecture and logical processor count;
+- physical RAM usage, available memory and total capacity;
+- running process count and the six processes using the most working-set memory, with PID, memory and sampled CPU usage;
+- capacity and free space for up to three fixed drives.
 
-The page refreshes its snapshot when the host renders it. Unsupported or failed queries are reported as unavailable. This is system inventory, not continuous sensor telemetry: CPU temperature, clock speeds, GPU sensors and per-process monitoring are not included.
+The host refreshes plugin pages once per second. Process access can be restricted by Windows, so some per-process memory or CPU values may be unavailable or temporarily show zero. This is a lightweight overview, not a full Task Manager replacement: it does not terminate processes or display CPU temperature, clock speeds, GPU sensors, startup apps or detailed per-process graphs.
 
 ## Build
 
