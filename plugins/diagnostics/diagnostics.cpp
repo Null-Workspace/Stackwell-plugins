@@ -261,19 +261,25 @@ namespace
         else out << "Unavailable";
         out << "\n";
 
-        out << "PROCESSES  " << processes.size() << " running | top 6 by memory\n";
-        out << "PID       RAM       CPU     PROCESS\n";
+        const char* sort_name = "Memory";
+        switch (g_process_sort)
+        {
+            case ProcessSort::Name: sort_name = "Name"; break;
+            case ProcessSort::Cpu: sort_name = "CPU"; break;
+            case ProcessSort::Pid: sort_name = "PID"; break;
+            case ProcessSort::Memory: break;
+        }
+        out << "PROCESSES  " << processes.size() << " running | sorted by " << sort_name << "\n";
+        out << "PROCESS NAME\tPID\tCPU %\tRAM MB\n";
 
-        const std::size_t count = std::min<std::size_t>(6, processes.size());
-        for (std::size_t i = 0; i < count; ++i)
+        for (std::size_t i = 0; i < processes.size(); ++i)
         {
             const auto& process = processes[i];
-            out << std::left << std::setw(8) << process.pid
-                << std::right << std::setw(8)
-                << std::fixed << std::setprecision(1)
-                << (static_cast<double>(process.working_set) / (1024.0 * 1024.0)) << " MB"
-                << std::setw(7) << process.cpu_percent << "%  "
-                << wide_to_utf8(process.name) << "\n";
+            out << wide_to_utf8(process.name) << "\t"
+                << process.pid << "\t"
+                << std::fixed << std::setprecision(1) << process.cpu_percent << "\t"
+                << (static_cast<double>(process.working_set) / (1024.0 * 1024.0))
+                << "\n";
         }
 
         out << "STORAGE  fixed drives\n";
