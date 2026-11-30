@@ -4,6 +4,7 @@
 #include <TlHelp32.h>
 #include <Psapi.h>
 #include <Shellapi.h>
+#include <ShlObj.h>
 #include <winternl.h>
 #include <stackwell/plugin_api.h>
 
