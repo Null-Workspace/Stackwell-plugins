@@ -1,52 +1,54 @@
 # Plugin development
 
-## The one-file runtime rule
+## Plugin API v2
 
-A Stackwell plugin is distributed as one native library:
+The public C ABI is defined in `sdk/include/stackwell/plugin_api.h`.
 
-- Windows: `.dll`
-- Linux: `.so`
-- macOS: `.dylib`
+API v2 preserves the API v1 descriptor lifecycle and host logging callbacks, and adds page registration through `StackwellHostApi::register_page`.
 
-The plugin source repository may contain any number of source, build, and documentation files. The installed plugin itself is one library file placed directly in the host's plugin directory. Do not require a plugin-specific runtime folder for basic installation.
+### Register a page
 
-## API v1 lifecycle
-
-A plugin exports exactly one entry point:
+A plugin defines a static page descriptor and registers it from `initialize`:
 
 ```cpp
-extern "C" STACKWELL_PLUGIN_EXPORT
-const StackwellPluginDescriptor*
-STACKWELL_PLUGIN_CALL stackwell_plugin_query(void);
+static const char* STACKWELL_PLUGIN_CALL page_content()
+{
+    return "A page supplied by this plugin.";
+}
+
+static const StackwellPluginPage page{
+    sizeof(StackwellPluginPage),
+    "overview",
+    "My Plugin",
+    page_content
+};
+
+// During initialize:
+if (host->register_page(host->host_context, &page) != 0)
+    return 1;
 ```
 
-The returned descriptor contains the plugin metadata and two callbacks:
+The page ID may contain ASCII letters, digits, dot, underscore and hyphen. The title and ID are copied by the host during registration. The content callback returns a UTF-8, newline-separated text snapshot. The returned pointer must remain valid while the host reads it; a plugin-owned static or persistent string is recommended.
 
-1. `initialize(const StackwellHostApi*)` — called when the host loads the plugin.
-2. `shutdown()` — called before the host unloads the plugin.
+Pages are registered during plugin initialization. The host displays registered pages inside the Plugins view, below the plugin inventory. The host owns the UI; plugins do not receive Direct2D objects or native window handles.
 
-Use only the functions present in `StackwellHostApi`. In API v1 these are `log_info` and `log_error`.
+### Compatibility
 
-## Compatibility
+- API v1 plugins continue to load with lifecycle and logging only.
+- API v2 plugins must set descriptor `api_version` to `STACKWELL_PLUGIN_API_VERSION`.
+- Check `host->struct_size` before reading API v2 fields.
+- Never pass STL objects or C++ exceptions across the ABI.
+- Do not retain host pointers after shutdown.
 
-- Set `api_version` to `STACKWELL_PLUGIN_API_VERSION`.
-- Set `struct_size` to `sizeof(StackwellPluginDescriptor)`.
-- Validate the host pointer and API version before using callbacks.
-- Keep the descriptor and metadata strings alive for the lifetime of the loaded library.
-- Do not let C++ exceptions cross the C ABI boundary.
-- Match the host architecture and platform.
+## Build and install
 
-## Build
-
-Run CMake from the repository root:
-
-```sh
+```powershell
 cmake -S . -B build
 cmake --build build --config Release
 ```
 
-Artifacts are placed in `build/dist/plugins`.
+Copy the resulting single DLL into the configured Stackwell `plugins` directory and restart the host.
 
-## Important limitation
+## Security
 
-API v1 has no GUI-page registration, command registration, hardware telemetry, or inter-plugin messaging. A plugin cannot add a page to the current desktop UI using this API. Do not claim those features until a compatible host API is released.
+Plugins execute native code in the host process with the host's permissions. There is no sandbox. Only install code from sources you trust.

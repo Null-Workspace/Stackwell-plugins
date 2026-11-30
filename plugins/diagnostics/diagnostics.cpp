@@ -1,117 +1,123 @@
+#define WIN32_LEAN_AND_MEAN
+#include <Windows.h>
+#include <winternl.h>
 #include <stackwell/plugin_api.h>
 
+#include <iomanip>
+#include <sstream>
 #include <string>
-#include <thread>
 
 namespace
 {
     const StackwellHostApi* g_host = nullptr;
+    std::string g_snapshot;
 
-    const char* platform_name()
+    void log(const std::string& value)
     {
-#if defined(_WIN32)
-        return "Windows";
-#elif defined(__APPLE__)
-        return "macOS";
-#elif defined(__linux__)
-        return "Linux";
-#else
-        return "Unknown";
-#endif
+        if (g_host && g_host->log_info) g_host->log_info(value.c_str());
     }
 
-    const char* architecture_name()
+    std::string bytes_to_text(ULONGLONG bytes)
     {
-#if defined(_M_X64) || defined(__x86_64__)
-        return "x86_64";
-#elif defined(_M_ARM64) || defined(__aarch64__)
-        return "ARM64";
-#elif defined(_M_IX86) || defined(__i386__)
-        return "x86";
-#else
-        return "unknown";
-#endif
+        std::ostringstream out;
+        out << std::fixed << std::setprecision(2)
+            << (static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0)) << " GiB";
+        return out.str();
     }
 
-    void log_info(const std::string& message)
+    const char* STACKWELL_PLUGIN_CALL get_diagnostics_content()
     {
-        if (g_host != nullptr && g_host->log_info != nullptr)
-        {
-            g_host->log_info(message.c_str());
+        SYSTEM_INFO system{};
+        GetNativeSystemInfo(&system);
+
+        MEMORYSTATUSEX memory{};
+        memory.dwLength = sizeof(memory);
+        const bool memory_ok = GlobalMemoryStatusEx(&memory) != FALSE;
+
+        using RtlGetVersionFn = LONG (WINAPI*)(PRTL_OSVERSIONINFOW);
+        auto ntdll = GetModuleHandleW(L"ntdll.dll");
+        auto rtl_get_version = reinterpret_cast<RtlGetVersionFn>(
+            ntdll ? GetProcAddress(ntdll, "RtlGetVersion") : nullptr);
+        RTL_OSVERSIONINFOW version{};
+        version.dwOSVersionInfoSize = sizeof(version);
+        const bool version_ok = rtl_get_version && rtl_get_version(&version) == 0;
+
+        std::ostringstream out;
+        out << "OPERATING SYSTEM\n";
+        if (version_ok)
+            out << "Windows " << version.dwMajorVersion << "."
+                << version.dwMinorVersion << " (build " << version.dwBuildNumber << ")\n";
+        else out << "Version information unavailable\n";
+
+        out << "\nPROCESSOR\n";
+        out << "Architecture: ";
+        switch (system.wProcessorArchitecture) {
+            case PROCESSOR_ARCHITECTURE_AMD64: out << "x64"; break;
+            case PROCESSOR_ARCHITECTURE_ARM64: out << "ARM64"; break;
+            case PROCESSOR_ARCHITECTURE_INTEL: out << "x86"; break;
+            default: out << "Unknown"; break;
         }
+        out << "\nLogical processors: " << system.dwNumberOfProcessors << "\n";
+        out << "Page size: " << system.dwPageSize << " bytes\n";
+
+        out << "\nMEMORY\n";
+        if (memory_ok) {
+            out << "Physical total: " << bytes_to_text(memory.ullTotalPhys) << "\n";
+            out << "Physical available: " << bytes_to_text(memory.ullAvailPhys) << "\n";
+            out << "Memory load: " << memory.dwMemoryLoad << "%\n";
+            out << "Virtual total: " << bytes_to_text(memory.ullTotalVirtual) << "\n";
+            out << "Virtual available: " << bytes_to_text(memory.ullAvailVirtual) << "\n";
+        } else out << "Memory information unavailable\n";
+
+        out << "\nSTORAGE\n";
+        const DWORD drives = GetLogicalDrives();
+        if (drives == 0) out << "Drive list unavailable\n";
+        else {
+            for (wchar_t letter = L'A'; letter <= L'Z'; ++letter) {
+                if (!(drives & (1u << (letter - L'A')))) continue;
+                wchar_t root[] = {letter, L':', L'\\', L'\0'};
+                ULARGE_INTEGER available{}, total{}, free{};
+                if (GetDiskFreeSpaceExW(root, &available, &total, &free)) {
+                    out << static_cast<char>(letter) << ": total "
+                        << bytes_to_text(total.QuadPart) << ", free "
+                        << bytes_to_text(free.QuadPart) << "\n";
+                }
+            }
+        }
+        g_snapshot = out.str();
+        return g_snapshot.c_str();
     }
 
     int STACKWELL_PLUGIN_CALL initialize(const StackwellHostApi* host)
     {
-        if (host == nullptr ||
-            host->api_version != STACKWELL_PLUGIN_API_VERSION ||
+        if (!host || host->api_version < 2 ||
             host->struct_size < sizeof(StackwellHostApi) ||
-            host->log_info == nullptr)
-        {
-            return 1;
-        }
-
+            !host->register_page) return 1;
         g_host = host;
-
-        const unsigned int logical_cores =
-            std::thread::hardware_concurrency();
-
-        log_info("Diagnostics plugin initialized.");
-        log_info(std::string("Platform: ") + platform_name());
-        log_info(std::string("Architecture: ") + architecture_name());
-        log_info(
-            std::string("Pointer width: ") +
-            std::to_string(sizeof(void*) * 8) +
-            " bit"
-        );
-        log_info(
-            std::string("C++ language level: ") +
-            std::to_string(__cplusplus)
-        );
-        log_info(
-            std::string("Logical processor count: ") +
-            (logical_cores == 0
-                ? std::string("unavailable")
-                : std::to_string(logical_cores))
-        );
-
-#if defined(_MSC_VER)
-        log_info(
-            std::string("Compiler: MSVC ") +
-            std::to_string(_MSC_VER)
-        );
-#elif defined(__clang__)
-        log_info(
-            std::string("Compiler: Clang ") +
-            __clang_version__
-        );
-#elif defined(__GNUC__)
-        log_info(
-            std::string("Compiler: GCC ") +
-            __VERSION__
-        );
-#else
-        log_info("Compiler: unknown");
-#endif
-
+        static const StackwellPluginPage page{
+            sizeof(StackwellPluginPage), "system-overview",
+            "System Diagnostics", get_diagnostics_content
+        };
+        if (host->register_page(host->host_context, &page) != 0) {
+            g_host = nullptr;
+            return 2;
+        }
+        log("Diagnostics page registered.");
         return 0;
     }
 
     void STACKWELL_PLUGIN_CALL shutdown()
     {
-        log_info("Diagnostics plugin stopped.");
+        log("Diagnostics plugin stopped.");
         g_host = nullptr;
+        g_snapshot.clear();
     }
 
     const StackwellPluginDescriptor DESCRIPTOR{
-        sizeof(StackwellPluginDescriptor),
-        STACKWELL_PLUGIN_API_VERSION,
-        "Diagnostics",
-        "0.1.0",
-        initialize,
-        shutdown,
+        sizeof(StackwellPluginDescriptor), STACKWELL_PLUGIN_API_VERSION,
+        "Diagnostics", "0.2.0", initialize, shutdown,
         "NULL.WORKSPACE",
-        "Reports basic host runtime and build information to the Stackwell log.",
+        "Displays Windows OS, processor, memory and storage information.",
         "0.1.0"
     };
 }
