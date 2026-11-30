@@ -7,6 +7,7 @@
 #include <stackwell/plugin_api.h>
 
 #include <algorithm>
+#include <cstring>
 #include <iomanip>
 #include <sstream>
 #include <string>
@@ -45,6 +46,8 @@ namespace
     ULONGLONG g_last_user = 0;
     bool g_has_cpu_sample = false;
     double g_cpu_percent = 0.0;
+    enum class ProcessSort { Name, Cpu, Memory, Pid };
+    ProcessSort g_process_sort = ProcessSort::Memory;
 
     ULONGLONG filetime_value(const FILETIME& value)
     {
@@ -182,7 +185,18 @@ namespace
         std::sort(processes.begin(), processes.end(),
             [](const ProcessInfo& left, const ProcessInfo& right)
             {
-                return left.working_set > right.working_set;
+                switch (g_process_sort)
+                {
+                    case ProcessSort::Name:
+                        return _wcsicmp(left.name.c_str(), right.name.c_str()) < 0;
+                    case ProcessSort::Cpu:
+                        return left.cpu_percent > right.cpu_percent;
+                    case ProcessSort::Pid:
+                        return left.pid < right.pid;
+                    case ProcessSort::Memory:
+                    default:
+                        return left.working_set > right.working_set;
+                }
             });
         return processes;
     }
@@ -287,15 +301,32 @@ namespace
         return g_snapshot.c_str();
     }
 
+    void STACKWELL_PLUGIN_CALL on_page_action(const char* action_id)
+    {
+        if (!action_id) return;
+        if (strcmp(action_id, "sort-name") == 0) g_process_sort = ProcessSort::Name;
+        else if (strcmp(action_id, "sort-cpu") == 0) g_process_sort = ProcessSort::Cpu;
+        else if (strcmp(action_id, "sort-memory") == 0) g_process_sort = ProcessSort::Memory;
+        else if (strcmp(action_id, "sort-pid") == 0) g_process_sort = ProcessSort::Pid;
+    }
+
     int STACKWELL_PLUGIN_CALL initialize(const StackwellHostApi* host)
     {
         if (!host || host->api_version < 2 ||
             host->struct_size < sizeof(StackwellHostApi) ||
             !host->register_page) return 1;
         g_host = host;
+        static const StackwellPluginPageAction actions[] = {
+            {"sort-name", "Name"},
+            {"sort-cpu", "CPU"},
+            {"sort-memory", "Memory"},
+            {"sort-pid", "PID"}
+        };
         static const StackwellPluginPage page{
             sizeof(StackwellPluginPage), "system-overview",
-            "System Diagnostics", get_diagnostics_content
+            "System Diagnostics", get_diagnostics_content,
+            actions, static_cast<uint32_t>(sizeof(actions) / sizeof(actions[0])),
+            on_page_action
         };
         if (host->register_page(host->host_context, &page) != 0)
         {
@@ -317,9 +348,9 @@ namespace
 
     const StackwellPluginDescriptor DESCRIPTOR{
         sizeof(StackwellPluginDescriptor), STACKWELL_PLUGIN_API_VERSION,
-        "Diagnostics", "0.3.0", initialize, shutdown,
+        "Diagnostics", "0.4.0", initialize, shutdown,
         "NULL.WORKSPACE",
-        "Displays system load, memory, uptime, process list and storage information.",
+        "Displays live system load and a sortable full process list.",
         "0.1.0"
     };
 }

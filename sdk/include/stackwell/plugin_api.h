@@ -2,7 +2,8 @@
 
 #include <stdint.h>
 
-#define STACKWELL_PLUGIN_API_VERSION 2
+#define STACKWELL_PLUGIN_API_VERSION 3
+#define STACKWELL_PLUGIN_API_VERSION_PREVIOUS 2
 #define STACKWELL_PLUGIN_API_VERSION_LEGACY 1
 
 #if defined(_WIN32)
@@ -34,12 +35,17 @@ typedef void (STACKWELL_PLUGIN_CALL *StackwellLogFn)(
 
 
 typedef const char* (STACKWELL_PLUGIN_CALL *StackwellPluginPageContentFn)(void);
+typedef void (STACKWELL_PLUGIN_CALL *StackwellPluginPageActionFn)(const char* action_id);
+typedef struct StackwellPluginPageAction { const char* id; const char* label; } StackwellPluginPageAction;
 typedef struct StackwellPluginPage
 {
     uint32_t struct_size;
     const char* id;
     const char* title;
     StackwellPluginPageContentFn get_content;
+    const StackwellPluginPageAction* actions;
+    uint32_t action_count;
+    StackwellPluginPageActionFn on_action;
 } StackwellPluginPage;
 typedef int (STACKWELL_PLUGIN_CALL *StackwellRegisterPageFn)(void* host_context, const StackwellPluginPage* page);
 
