@@ -256,13 +256,13 @@ namespace
                 << wide_to_utf8(process.name) << "\n";
         }
 
-        out << "STORAGE  fixed drives\\n";
+        out << "STORAGE  fixed drives\n";
         const DWORD drive_mask = GetLogicalDrives();
         unsigned shown_drives = 0;
         for (wchar_t letter = L'A'; letter <= L'Z' && shown_drives < 3; ++letter)
         {
             if (!(drive_mask & (1u << (letter - L'A')))) continue;
-            wchar_t root[] = {letter, L':', L'\\\\', L'\\0'};
+            wchar_t root[] = {letter, L':', L'\\', L'\\0'};
             if (GetDriveTypeW(root) != DRIVE_FIXED) continue;
 
             ULARGE_INTEGER available{}, total{}, free{};
@@ -270,11 +270,11 @@ namespace
             {
                 out << static_cast<char>(letter) << ": "
                     << bytes_to_text(total.QuadPart) << " total, "
-                    << bytes_to_text(available.QuadPart) << " free\\n";
+                    << bytes_to_text(available.QuadPart) << " free\n";
                 ++shown_drives;
             }
         }
-        if (shown_drives == 0) out << "No fixed drive information available\\n";
+        if (shown_drives == 0) out << "No fixed drive information available\n";
 
         out << "Note: CPU values update every second; process access may be restricted.";
         g_snapshot = out.str();
