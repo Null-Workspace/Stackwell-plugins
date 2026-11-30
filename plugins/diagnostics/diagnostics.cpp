@@ -318,7 +318,7 @@ namespace
 
     int STACKWELL_PLUGIN_CALL initialize(const StackwellHostApi* host)
     {
-        if (!host || host->api_version < 2 ||
+        if (!host || host->api_version < 3 ||
             host->struct_size < sizeof(StackwellHostApi) ||
             !host->register_page) return 1;
         g_host = host;
